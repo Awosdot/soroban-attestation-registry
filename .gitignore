@@ -1,0 +1,27 @@
+# Rust's output directory
+target
+
+# Auto-generated ledger snapshots from soroban-sdk test runs
+test_snapshots/
+
+# Local settings
+.soroban
+.stellar
+
+# Claude Code working instructions (local only, never tracked)
+CLAUDE.md
+.claude/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Node (verifier CLI tooling, if added)
+node_modules/
