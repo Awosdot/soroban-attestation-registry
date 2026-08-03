@@ -1,0 +1,14 @@
+[package]
+name = "attestation-verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Verifier CLI for the Soroban Attestation Registry: checks whether a wallet holds a valid, non-revoked attestation from a given issuer."
+
+[[bin]]
+name = "attestation-verify"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
