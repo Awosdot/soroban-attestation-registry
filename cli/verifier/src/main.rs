@@ -44,113 +44,101 @@ struct Args {
     /// README.md for how to create one with `stellar keys generate`.
     #[arg(long)]
     source_account: String,
+
+    /// Emit a single-line JSON object instead of human-readable text.
+    #[arg(long, default_value_t = false)]
+    json: bool,
 }
 
-fn validate_address(label: &str, address: &str) {
-    if address.len() != 56 || !address.starts_with('G') {
-        eprintln!(
-            "error: --{label} '{address}' doesn't look like a Stellar public address (expected 56 chars, starting with 'G')"
-        );
-        exit(3);
+
+fn emit_error(json: bool, msg: impl AsRef<str>) -> ! {
+    let msg = msg.as_ref();
+    if json {
+        eprintln!("{}", serde_json::json!({ "error": msg }));
+    } else {
+        eprintln!("error: {msg}");
     }
+    exit(3);
 }
 
-fn validate_credential(credential: &str) {
-    let valid = !credential.is_empty()
-        && credential.len() <= 32
-        && credential
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !valid {
-        eprintln!(
-            "error: --credential '{credential}' is not a valid Soroban Symbol (letters, digits, underscores only, max 32 characters)"
-        );
-        exit(3);
+fn emit_status(json: bool, status: &str, issuer: &str, subject: &str, credential: &str) -> ! {
+    let code = match status {
+        "Valid" => 0,
+        "Revoked" => 1,
+        "NonExistent" => 2,
+        _ => 3,
+    };
+    if json {
+        if code == 3 {
+            eprintln!("{}", serde_json::json!({ "error": format!("unrecognized status from contract: {status}") }));
+        } else {
+            println!("{}", serde_json::json!({
+                "status": status,
+                "issuer": issuer,
+                "subject": subject,
+                "credential": credential,
+            }));
+        }
+        exit(code);
+    }
+    match status {
+        "Valid" => { println!("VALID: {issuer} attests {subject} holds '{credential}'"); exit(0); }
+        "Revoked" => { println!("REVOKED: {issuer} previously attested {subject} held '{credential}', but revoked it"); exit(1); }
+        "NonExistent" => { println!("NONEXISTENT: {issuer} has never attested {subject} holds '{credential}'"); exit(2); }
+        other => { eprintln!("error: unrecognized status from contract: {other}"); exit(3); }
     }
 }
 
 fn main() {
     let args = Args::parse();
 
-    validate_address("issuer", &args.issuer);
-    validate_address("subject", &args.subject);
-    validate_credential(&args.credential);
+    let mut err: Option<String> = None;
+    if args.issuer.len() != 56 || !args.issuer.starts_with('G') {
+        err = Some(format!("--issuer '{}' doesn't look like a Stellar public address (expected 56 chars, starting with 'G')", args.issuer));
+    } else if args.subject.len() != 56 || !args.subject.starts_with('G') {
+        err = Some(format!("--subject '{}' doesn't look like a Stellar public address (expected 56 chars, starting with 'G')", args.subject));
+    } else {
+        let valid = !args.credential.is_empty()
+            && args.credential.len() <= 32
+            && args.credential.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            err = Some(format!("--credential '{}' is not a valid Soroban Symbol (letters, digits, underscores only, max 32 characters)", args.credential));
+        }
+    }
+    if let Some(msg) = err {
+        emit_error(args.json, msg);
+    }
 
     let output = Command::new("stellar")
         .args([
-            "contract",
-            "invoke",
-            "--id",
-            &args.contract_id,
-            "--source-account",
-            &args.source_account,
-            "--network",
-            &args.network,
-            "--send=no",
-            "--",
-            "get_status",
-            "--issuer",
-            &args.issuer,
-            "--subject",
-            &args.subject,
-            "--credential",
-            &args.credential,
+            "contract", "invoke", "--id", &args.contract_id,
+            "--source-account", &args.source_account,
+            "--network", &args.network, "--send=no", "--", "get_status",
+            "--issuer", &args.issuer, "--subject", &args.subject,
+            "--credential", &args.credential,
         ])
         .output();
 
     let output = match output {
         Ok(output) => output,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!(
-                "error: couldn't find the `stellar` CLI on PATH. Install it first: https://developers.stellar.org/docs/tools/cli/install-cli"
-            );
-            exit(3);
+            emit_error(args.json, "couldn't find the `stellar` CLI on PATH. Install it first: https://developers.stellar.org/docs/tools/cli/install-cli");
         }
-        Err(e) => {
-            eprintln!("error: failed to run `stellar contract invoke`: {e}");
-            exit(3);
-        }
+        Err(e) => emit_error(args.json, format!("failed to run `stellar contract invoke`: {e}")),
     };
 
     if !output.status.success() {
-        eprintln!(
-            "error: stellar-cli reported a failure:\n{}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-        exit(3);
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        emit_error(args.json, format!("stellar-cli reported a failure:
+{detail}"));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let status: String = match serde_json::from_str(stdout.trim()) {
         Ok(s) => s,
-        Err(_) => {
-            eprintln!("error: couldn't parse stellar-cli output as a status:\n{stdout}");
-            exit(3);
-        }
+        Err(_) => emit_error(args.json, format!("couldn't parse stellar-cli output as a status:
+{stdout}")),
     };
 
-    match status.as_str() {
-        "Valid" => {
-            println!("VALID: {} attests {} holds '{}'", args.issuer, args.subject, args.credential);
-            exit(0);
-        }
-        "Revoked" => {
-            println!(
-                "REVOKED: {} previously attested {} held '{}', but revoked it",
-                args.issuer, args.subject, args.credential
-            );
-            exit(1);
-        }
-        "NonExistent" => {
-            println!(
-                "NONEXISTENT: {} has never attested {} holds '{}'",
-                args.issuer, args.subject, args.credential
-            );
-            exit(2);
-        }
-        other => {
-            eprintln!("error: unrecognized status from contract: {other}");
-            exit(3);
-        }
-    }
+    emit_status(args.json, status.as_str(), &args.issuer, &args.subject, &args.credential);
 }
