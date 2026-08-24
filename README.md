@@ -148,3 +148,21 @@ pick up.
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE).
+
+## JSON output
+
+Pass `--json` to `attestation-verify` for a single-line JSON object on stdout:
+
+```bash
+attestation-verify --json \
+  --contract-id ... --issuer G... --subject G... \
+  --credential verified_safe_space --source-account ...
+```
+
+Example success payload:
+
+```json
+{"status":"Valid","issuer":"G...","subject":"G...","credential":"verified_safe_space"}
+```
+
+On failures, `{"error":"..."}` is written to stderr when `--json` is set. Exit codes stay 0/1/2/3.
